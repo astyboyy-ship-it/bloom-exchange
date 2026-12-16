@@ -9,6 +9,8 @@
     "packages/sdk",
     "packages/mcp",
     "packages/schemas",
+    "packages/claim",
+    "packages/clearing",
     "apps/node",
     "apps/relay",
     "apps/verifier"

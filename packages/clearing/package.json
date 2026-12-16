@@ -1,0 +1,24 @@
+{
+  "name": "@bloom-exchange/clearing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Opt-in Bloom Exchange modules on top of the bloom-claim/1 kernel: the settlement-certificate claim adapter, claims as deal terms, instant sealed-intent clearing, the per-role model registry and release gate, reputation from signed claims and a market estimate.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@bloom-exchange/claim": "1.0.0",
+    "@bloom-exchange/core": "^0.2.0",
+    "@bloom-exchange/sdk": "^0.2.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
