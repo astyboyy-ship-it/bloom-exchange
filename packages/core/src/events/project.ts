@@ -15,7 +15,7 @@ import type { BloomEventDraft, ClampRule } from "./types.ts";
  */
 
 const CLAMP_RULES: readonly ClampRule[] = ["mandate_floor", "anchor_cap", "regression", "concession_rate", "net_terms", "sla_tier", "dominated", "invalid"];
-const EXCEPTIONS: readonly ExceptionKind[] = ["out_of_bounds", "above_auto_settle", "sla_infeasible", "resource_bounds"];
+const EXCEPTIONS: readonly ExceptionKind[] = ["out_of_bounds", "above_auto_settle", "sla_infeasible", "resource_bounds", "claims_missing"];
 const HEX64 = /^[0-9a-f]{64}$/;
 const CERT_ID = /^BLOOM-XCH-[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}$/;
 const KID = /^bxk-[0-9a-f]{16}$/;

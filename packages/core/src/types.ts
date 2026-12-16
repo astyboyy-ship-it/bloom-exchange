@@ -36,6 +36,30 @@ export type ResourceOffers = Partial<Record<ResourceDimension, z.infer<typeof Re
 export type ResourceRequests = Partial<Record<ResourceDimension, z.infer<typeof ResourceRequest>>>;
 export type Allocation = Partial<Record<ResourceDimension, number>>;
 
+/**
+ * A claim a mandate requires before its deal may close (the bloom-claim/1 Requirement shape, checked by the kernel's
+ * meetsRequirements). Opt-in: a mandate without `required_claims` clears exactly as before. With it, the enclave
+ * closes only when every requirement is met by a verified, admitted claim; otherwise the deal holds as a
+ * `claims_missing` exception that names what is missing. Examples: { predicate: "contract.notice_deadline",
+ * value: { after: "$now" } } (renew only while notice can still be given), { predicate: "tests.pass",
+ * value: { eq: true } } (pay when the Gate attestation is PROVEN).
+ */
+export const CLAIM_TIERS = ["consistent", "reconciled", "human_reviewed", "dual_human"] as const;
+export const ClaimRequirementSchema = z
+  .object({
+    predicate: z.string().max(128).regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/),
+    subject_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    min_tier: z.enum(CLAIM_TIERS).optional(),
+    value: z
+      .record(z.string(), z.unknown())
+      .refine((v) => Object.keys(v).length === 1 && ["eq", "in", "gte", "lte", "after", "before", "not_null"].includes(Object.keys(v)[0]!), { message: "value must hold exactly one of eq, in, gte, lte, after, before, not_null" })
+      .optional(),
+    label: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type ClaimRequirement = z.infer<typeof ClaimRequirementSchema>;
+const requiredClaims = z.array(ClaimRequirementSchema).min(1).max(16).optional();
+
 /** The provider's private limits. The lowest acceptable price is the higher of the floor, the margin floor and the resource floor. */
 export const InitiatorMandateSchema = z
   .object({
@@ -47,6 +71,7 @@ export const InitiatorMandateSchema = z
     maxSlaTier: SlaTierSchema,
     autoSettleCeilingUsd: usd,
     resources: dims(ResourceOffer).optional(),
+    required_claims: requiredClaims,
   })
   .strict()
   .refine((m) => m.anchorPriceUsd >= effectiveFloor(m) * 1.03, { message: "anchorPriceUsd must sit at least 3% above the effective floor" });
@@ -61,6 +86,7 @@ export const CounterpartyMandateSchema = z
     targetNetDays: z.number().int().min(0).max(180),
     openingPriceUsd: usd.optional(),
     resources: dims(ResourceRequest).optional(),
+    required_claims: requiredClaims,
   })
   .strict()
   .refine((m) => m.openingPriceUsd === undefined || m.openingPriceUsd < effectiveCeiling(m), { message: "openingPriceUsd must be below the effective ceiling" });
@@ -109,7 +135,7 @@ export const TERMINAL: TaskState[] = ["completed", "failed", "canceled"];
 
 export type Environment = "production" | "sandbox" | "stress-test";
 export type Source = "live" | "simulated";
-export type ExceptionKind = "out_of_bounds" | "above_auto_settle" | "sla_infeasible" | "resource_bounds";
+export type ExceptionKind = "out_of_bounds" | "above_auto_settle" | "sla_infeasible" | "resource_bounds" | "claims_missing";
 export type PeerFramework = "openai" | "anthropic" | "langgraph" | "webhook" | "bloom-sdk" | "custom";
 export type PaymentRail = "stripe" | "x402";
 

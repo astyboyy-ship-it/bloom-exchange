@@ -11,6 +11,7 @@ import {
   RESOURCE_UNITS,
   TERMINAL,
   type AetherProof,
+  type ClaimRequirement,
   type CortexSignal,
   type CounterpartyMandate,
   type Environment,
@@ -25,6 +26,7 @@ import {
   type PeerFramework,
   type PublicRound,
   type SettlementCertificate,
+  type Side,
   type Source,
   type TaskState,
   type Terms,
@@ -97,7 +99,18 @@ export type RunDeps = {
   pacingMs?: number;
   maxTurns?: number;
   now?: () => Date;
+  /**
+   * Opt-in: decides whether the claims a mandate requires (`required_claims`) are met by verified, admitted
+   * bloom-claim/1 claims. Core stays free of the kernel; @bloom-exchange/clearing's claimsGate() builds one from a
+   * checker registry and a claim set. Only consulted when a mandate carries required_claims; when one does and no
+   * gate is configured, the deal holds (fail closed), because a requirement nobody can check is not met.
+   */
+  claimsGate?: ClaimsGate;
 };
+
+/** The result a claims gate returns: ok, or the requirements still missing and why. Never trusted beyond `ok`. */
+export type ClaimsGateResult = { ok: boolean; missing: { requirement: ClaimRequirement; reason: string }[] };
+export type ClaimsGate = (requirements: ClaimRequirement[], ctx: { side: Side; terms: Terms; now: Date }) => ClaimsGateResult;
 
 type Hooks = Pick<RunDeps, "emit" | "now">;
 
@@ -185,6 +198,7 @@ const EXTERNAL_REASON: Record<ExceptionKind, string> = {
   above_auto_settle: "Agreed terms await the provider's executive sign-off.",
   sla_infeasible: "The required SLA tier is not available under the provider's standing mandate.",
   resource_bounds: "The requested resources exceed what the provider's standing mandate can commit. You may send a revised mandate to this task.",
+  claims_missing: "The deal holds until every claim its mandates require is verified and admitted.",
 };
 export const externalReason = (k: ExceptionKind) => EXTERNAL_REASON[k];
 
@@ -202,6 +216,32 @@ async function raise(rec: EnclaveRecord, kind: ExceptionKind, detail: string, co
   await setState(rec, "input_required", at, EXTERNAL_REASON[kind], deps);
   if (kind === "out_of_bounds") await recordProbe(rec.owner);
   await traffic(rec, "exception", `${kind.replace(/_/g, " ")} · ${rec.item.description.slice(0, 60)}`);
+}
+
+/**
+ * Claims as terms: the requirements both sealed mandates carry, checked against verified claims. Returns null when
+ * every requirement is met, or when neither mandate requires any claim (so a mandate without required_claims clears
+ * exactly as before). Otherwise the operator-side detail naming each missing requirement. A missing gate, or a
+ * gate that throws or answers without ok === true, holds: the deal never closes on an unchecked requirement.
+ */
+function missingClaims(rec: EnclaveRecord, terms: Terms, deps?: Pick<RunDeps, "claimsGate" | "now">): string | null {
+  const sides = ([["initiator", rec.vault.initiator.required_claims], ["counterparty", rec.vault.counterparty.required_claims]] as const).filter(
+    (x): x is readonly [Side, ClaimRequirement[]] => Array.isArray(x[1]) && x[1].length > 0,
+  );
+  if (sides.length === 0) return null;
+  const lines: string[] = [];
+  for (const [side, reqs] of sides) {
+    let result: ClaimsGateResult;
+    try {
+      result = deps?.claimsGate ? deps.claimsGate(reqs, { side, terms, now: now(deps) }) : { ok: false, missing: reqs.map((requirement) => ({ requirement, reason: "no claim verifier is configured on this node" })) };
+    } catch (err) {
+      result = { ok: false, missing: reqs.map((requirement) => ({ requirement, reason: `the claim verifier failed: ${err instanceof Error ? err.message : "error"}` })) };
+    }
+    if (result.ok === true && Array.isArray(result.missing) && result.missing.length === 0) continue;
+    const missing = Array.isArray(result.missing) && result.missing.length ? result.missing : reqs.map((requirement) => ({ requirement, reason: "not confirmed by the claim verifier" }));
+    for (const m of missing) lines.push(`${side} requires ${m.requirement.label ?? m.requirement.predicate} [${m.requirement.predicate}]: ${m.reason}`);
+  }
+  return lines.length ? `Required claims not met: ${lines.join("; ")}.` : null;
 }
 
 async function settle(rec: EnclaveRecord, terms: Terms, override: boolean, deps?: Hooks) {
@@ -304,6 +344,13 @@ export async function runEnclave(rec: EnclaveRecord, deps: RunDeps): Promise<Enc
     return rec;
   }
   const terms = result.terms;
+  // Claims as terms (opt-in): agreed terms close only once every claim either mandate requires is admitted.
+  const missing = missingClaims(rec, terms, deps);
+  if (missing) {
+    rec.agreedTerms = terms;
+    await raise(rec, "claims_missing", missing, null, deps);
+    return rec;
+  }
   if (terms.priceUsd > rec.vault.initiator.autoSettleCeilingUsd) {
     rec.agreedTerms = terms;
     await raise(rec, "above_auto_settle", `Agreed ${usd(terms.priceUsd)} exceeds the auto-settlement ceiling ${usd(rec.vault.initiator.autoSettleCeilingUsd)}.`, terms, deps);
@@ -337,6 +384,31 @@ export async function decideException(rec: EnclaveRecord, action: "override" | "
   }
   event(rec, { audience: "operator", type: "engine.signal", engine: "sovereign", text: `${outOfBounds ? "Executive override" : "Executive approval"} by ${by}.` }, at);
   await settle(rec, terms, outOfBounds, deps);
+  return rec;
+}
+
+/**
+ * Claims as terms: re-checks a deal held as claims_missing (for example once the Gate attestation it waits for is
+ * PROVEN) and, when every required claim is now admitted, closes it by the same rule a fresh agreement follows:
+ * above the auto-settle ceiling it goes to the executive, otherwise it settles. Still missing: it stays held, with
+ * the detail updated. The agreed terms are never renegotiated here.
+ */
+export async function retryClaimsMissing(rec: EnclaveRecord, deps: Pick<RunDeps, "claimsGate" | "now" | "emit">): Promise<EnclaveRecord> {
+  if (rec.state !== "input_required" || rec.exception?.kind !== "claims_missing" || !rec.agreedTerms) throw new Error("This task is not waiting on required claims.");
+  const terms = rec.agreedTerms;
+  const missing = missingClaims(rec, terms, deps);
+  if (missing) {
+    rec.exception = { ...rec.exception, detail: missing };
+    await saveTask(rec);
+    return rec;
+  }
+  rec.exception = null;
+  event(rec, { audience: "operator", type: "engine.signal", engine: "sovereign", text: "Every claim the mandates require is now admitted." }, now(deps), deps);
+  if (terms.priceUsd > rec.vault.initiator.autoSettleCeilingUsd) {
+    await raise(rec, "above_auto_settle", `Agreed ${usd(terms.priceUsd)} exceeds the auto-settlement ceiling ${usd(rec.vault.initiator.autoSettleCeilingUsd)}.`, terms, deps);
+    return rec;
+  }
+  await settle(rec, terms, false, deps);
   return rec;
 }
 

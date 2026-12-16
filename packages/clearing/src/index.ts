@@ -2,3 +2,4 @@
 // negotiates or settles by default; each module is used only by code that imports it.
 export * from "./settlement-claim.ts";
 export { verifyCertificateSync, agilityProblemsSync } from "./certificate-sync.ts";
+export * from "./terms.ts";

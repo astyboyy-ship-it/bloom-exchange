@@ -116,7 +116,7 @@ const en = {
     reject: "Reject",
     rounds: "rounds",
     trust: "trust",
-    kinds: { out_of_bounds: "Outside standing bounds", above_auto_settle: "Above auto-settle ceiling", sla_infeasible: "SLA not offered", resource_bounds: "Resource capacity exceeded" },
+    kinds: { out_of_bounds: "Outside standing bounds", above_auto_settle: "Above auto-settle ceiling", sla_infeasible: "SLA not offered", resource_bounds: "Resource capacity exceeded", claims_missing: "Required claim not admitted" },
     env: { production: "prod", sandbox: "sandbox", "stress-test": "stress" },
   },
   inspector: {
@@ -241,7 +241,7 @@ const es: Dict = {
     reject: "Rechazar",
     rounds: "rondas",
     trust: "confianza",
-    kinds: { out_of_bounds: "Fuera de los límites", above_auto_settle: "Sobre el techo de autoliquidación", sla_infeasible: "SLA no ofrecido", resource_bounds: "Capacidad de recursos superada" },
+    kinds: { out_of_bounds: "Fuera de los límites", above_auto_settle: "Sobre el techo de autoliquidación", sla_infeasible: "SLA no ofrecido", resource_bounds: "Capacidad de recursos superada", claims_missing: "Afirmación requerida no admitida" },
     env: { production: "prod", sandbox: "sandbox", "stress-test": "estrés" },
   },
   inspector: {
