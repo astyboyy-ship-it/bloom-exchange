@@ -16,6 +16,8 @@ export function ReceiptReport({ payload, initial }: { payload: Pick<ReceiptPaylo
   const [openingError, setOpeningError] = useState<string | null>(null);
   const r = payload.receipt;
   const c = result.checks;
+  // Each party signs with Ed25519 alone or Ed25519 plus a post-quantum key (crypto-agility), chosen independently.
+  const algsOf = (role: "buyer" | "seller") => (result.algorithms?.[role] ?? ["Ed25519"]).join(" + ");
 
   async function addOpening() {
     setOpeningError(null);
@@ -50,8 +52,8 @@ export function ReceiptReport({ payload, initial }: { payload: Pick<ReceiptPaylo
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2">
-        <Badge label="Buyer signature" tone={c.buyerSignature} detail={`Ed25519 by ${short(r.buyer.pubkey, 8)} over the receipt hash.`} />
-        <Badge label="Seller signature" tone={c.sellerSignature} detail={`Ed25519 by ${short(r.seller.pubkey, 8)} over the receipt hash.`} />
+        <Badge label="Buyer signature" tone={c.buyerSignature} detail={`${algsOf("buyer")} by ${short(r.buyer.pubkey, 8)} over the receipt hash.`} />
+        <Badge label="Seller signature" tone={c.sellerSignature} detail={`${algsOf("seller")} by ${short(r.seller.pubkey, 8)} over the receipt hash.`} />
         <Badge label="Mandate bounds" tone={toneOf(c.mandateBounds)} detail={c.mandateBounds === "sealed" ? SEALED_NOTE : c.mandateBounds === "pass" ? `The cleared price sits inside every opened mandate (${openings.map((o) => o.mandate.role).join(", ") || "as supplied"}).` : "An opening does not match its commitment, or the price is outside it."} />
         <Badge label="Ledger inclusion" tone={toneOf(c.ledgerInclusion)} detail={c.ledgerInclusion === "unavailable" ? "No Merkle proof was supplied with this receipt." : `RFC 6962 proof for leaf ${payload.ledger?.leafIndex} of ${payload.ledger?.treeSize} against the relay's root.`} />
         <Badge label="Canonical hash" tone={c.canonicalHash} detail="SHA-256 of the receipt's canonical JSON matches its hash." />

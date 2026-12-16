@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
-import { AgentKey, commitMandate, RelayTransport, signReceipt } from "@bloom-exchange/sdk";
+import { AgentKey, commitMandate, RelayTransport, signReceipt, signReceiptAgile } from "@bloom-exchange/sdk";
 import { withPrice, type ComputeGpuTerms } from "@bloom-exchange/schemas";
 import { bootRelay } from "../../../tests/relay-harness.ts";
 import { PostgresStore } from "../src/store/postgres.ts";
@@ -34,6 +34,7 @@ const spec: ComputeGpuTerms = { vertical: "compute.gpu", accelerator: "H100-SXM-
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(readFileSync(new URL("../../../supabase/migrations/001_phase2_relay.sql", import.meta.url), "utf8"));
+  await db.exec(readFileSync(new URL("../../../supabase/migrations/003_receipt_signature_agility.sql", import.meta.url), "utf8"));
   const port = await freePort();
   // Two connections: the store's pool (max 1) and the constraint test's own client, which run one at a time.
   server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 2 });
@@ -99,6 +100,33 @@ describe("Postgres store and migration (real PostgreSQL via PGlite)", () => {
     const p = await buyer.getReceipt(hash);
     expect(p.ledger).toMatchObject({ leafIndex: 1, treeSize: 2 });
     expect((await buyer.verifyReceipt(p)).checks.ledgerInclusion).toBe("pass");
+  });
+
+  it("stores a crypto-agile party signature next to a bare Ed25519 one (migration 003) and refuses a malformed entry", async () => {
+    const seller = new RelayTransport({ baseUrl: relay.url, key: await AgentKey.generate() });
+    const buyer = new RelayTransport({ baseUrl: relay.url, key: await AgentKey.generate() });
+    const intent = await seller.publishIntent({ vertical: "compute.gpu", role: "seller", capabilityTags: [], spec, ttlSeconds: 3_600 });
+    const bm = await commitMandate({ vertical: "compute.gpu", role: "buyer", currency: "USD", limitAtomic: "200000" });
+    const sm = await commitMandate({ vertical: "compute.gpu", role: "seller", currency: "USD", limitAtomic: "1000" });
+    const { room } = await buyer.openRoom({ intentId: intent.id, terms: spec, mandateCommitment: bm.commitment });
+    await seller.sendEvent(room.id, { type: "ACCEPT", mandateCommitment: sm.commitment });
+    const { receipt, hash } = await seller.prepareReceipt(room.id);
+    const agile = await signReceiptAgile(buyer.key, hash); // Ed25519 only, but under the v2 message with its algs list
+    await buyer.sendEvent(room.id, { type: "CLEAR", receipt: receipt as unknown as Record<string, unknown>, signatures: { buyer: agile, seller: await signReceipt(seller.key, hash) } });
+    const p = await buyer.getReceipt(hash);
+    expect(p.signatures.buyer).toEqual(agile);
+    expect(await buyer.verifyReceipt(p)).toMatchObject({ valid: true, algorithms: { buyer: ["Ed25519"], seller: ["Ed25519"] } });
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    try {
+      const copy = (sigs: string) =>
+        c.query(`insert into receipts (hash, room_id, body, signatures, buyer_pubkey, seller_pubkey, vertical, opened_at, cleared_at, merkle_leaf_index, merkle_root)
+                 select $1, room_id, body, $2::jsonb, buyer_pubkey, seller_pubkey, vertical, opened_at, cleared_at, merkle_leaf_index + 100, merkle_root from receipts where hash = $3`, ["ab".repeat(32), sigs, hash]);
+      await expect(copy('{"buyer":{"algs":["Ed25519"]},"seller":"x"}')).rejects.toThrow(/receipts_signatures_shape/);
+      await expect(copy('{"buyer":1,"seller":"x"}')).rejects.toThrow(/receipts_signatures_shape/);
+    } finally {
+      await c.end();
+    }
   });
 
   it("enforces append-only receipts and transcripts, and its constraints, in the database itself", async () => {

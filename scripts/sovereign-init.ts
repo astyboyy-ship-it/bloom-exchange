@@ -5,19 +5,37 @@
 //   npm run sovereign:init                                         creates deploy/.env, deploy/<node>-root-key.public.json, deploy/keys/<node>-operator.key
 //   npm run sovereign:init -- --alpha "Acme Fund" --beta "Northwind" names the nodes (printed on their key records and operator keys)
 //   npm run sovereign:init -- --rotate                             regenerates every secret (invalidates old root keys and operator keys)
+//   npm run sovereign:init -- --pq ML-DSA-65                       also gives each node a post-quantum cosigning key:
+//                                                                  deploy/keys/<node>.pq.pem (owner-only) and its pin
+//                                                                  ("ALG:spki-base64url") on the node's public key record.
+//                                                                  Needs Node 24.7+ on OpenSSL 3.5; elsewhere it stops
+//                                                                  before writing anything. Kept on re-runs unless --rotate.
 //
 // For a single node (or Kubernetes, which runs one node per namespace), use the alpha values: BLOOM_EXCHANGE_SECRET =
 // ALPHA_EXCHANGE_SECRET, LICENSE_SIGNING_SECRET = ALPHA_LICENSE_SECRET.
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { deriveExchangeKeys } from "../packages/core/src/key-derivation.ts";
+import { cosignerFromPem, newCosigner, pinOf, pinText, runtimeSupports, SECOND_ALGS } from "../packages/core/src/agility.ts";
 import { ROLE_DEFAULTS, ROLE_TIER, type UnsignedBloomPayload } from "../packages/core/src/licensing/types.ts";
 import { issueAndSave } from "./key-common.ts";
 
-const { values } = parseArgs({ options: { alpha: { type: "string" }, beta: { type: "string" }, rotate: { type: "boolean", default: false }, dir: { type: "string", default: "deploy" } } });
+const { values } = parseArgs({ options: { alpha: { type: "string" }, beta: { type: "string" }, rotate: { type: "boolean", default: false }, dir: { type: "string", default: "deploy" }, pq: { type: "string" } } });
 const dir = values.dir!;
+// Checked before anything is written: a runtime that cannot make the key leaves the directory untouched.
+const pqAlg = values.pq;
+if (pqAlg !== undefined) {
+  if (!SECOND_ALGS[pqAlg]) {
+    console.error(`  x --pq: unknown post-quantum algorithm "${pqAlg}" (known: ${Object.keys(SECOND_ALGS).join(", ")})`);
+    process.exit(2);
+  }
+  if (!runtimeSupports(pqAlg)) {
+    console.error(`  x --pq ${pqAlg}: this runtime (Node ${process.versions.node}, OpenSSL ${process.versions.openssl}) cannot make ${pqAlg} keys. Node 24.7 or later, built on OpenSSL 3.5, can. Nothing was written.`);
+    process.exit(1);
+  }
+}
 const envFile = join(dir, ".env");
 const hex = () => randomBytes(32).toString("hex");
 
@@ -69,8 +87,21 @@ for (const node of ["alpha", "beta"] as const) {
     createdAt: new Date().toISOString(),
     note: "Public half only. Share it out of band so counterparties can verify this node's BLOOM-XCH certificates offline.",
   };
+  // The post-quantum cosigning key: a fresh one, or the one already on disk (kept unless --rotate).
+  let pq: { path: string; pin: string } | null = null;
+  if (pqAlg !== undefined) {
+    const path = join(dir, "keys", `${node}.pq.pem`);
+    let pem = !values.rotate && existsSync(path) ? readFileSync(path, "utf8") : null;
+    if (pem && cosignerFromPem(null, pem).alg !== pqAlg) pem = null; // another algorithm was asked for: replace it
+    if (!pem) {
+      pem = newCosigner(pqAlg).pem;
+      writeFileSync(path, pem, { encoding: "utf8", mode: 0o600 });
+      chmodSync(path, 0o600); // also when --rotate overwrites an existing file
+    }
+    pq = { path, pin: pinText(pinOf(cosignerFromPem(pqAlg, pem))) };
+  }
   const recordPath = join(dir, `${node}-root-key.public.json`);
-  writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  writeFileSync(recordPath, `${JSON.stringify(pq ? { ...record, pqPin: pq.pin } : record, null, 2)}\n`, "utf8");
 
   // Each operator key is signed with its own node's license secret; the verifier reads it from the env.
   process.env.LICENSE_SIGNING_SECRET = env[`${P}_LICENSE_SECRET`];
@@ -87,7 +118,9 @@ for (const node of ["alpha", "beta"] as const) {
     expiresAt: null,
   };
   const issued = await issueAndSave(payload, join(dir, "keys", `${node}-operator.key`), { value: env[`${P}_LICENSE_SECRET`], dev: false });
-  lines.push(`  node-${node.padEnd(6)} ${org}`, `    root key     Ed25519 · ${root.kid}`, `    fingerprint  ${root.fingerprint}`, `    public key   ${rel(recordPath)}`, `    operator key ${rel(issued.path)}`, `    desk         http://${env.BLOOM_BIND}:${env[`${P}_PORT`]}`, "");
+  lines.push(`  node-${node.padEnd(6)} ${org}`, `    root key     Ed25519 · ${root.kid}`, `    fingerprint  ${root.fingerprint}`, `    public key   ${rel(recordPath)}`, `    operator key ${rel(issued.path)}`, `    desk         http://${env.BLOOM_BIND}:${env[`${P}_PORT`]}`);
+  if (pq) lines.push(`    pq key       ${rel(pq.path)}   (owner-only; run the node with BLOOM_EXCHANGE_PQ_KEY_FILE=<this file>)`, `    pq pin       ${pq.pin}`);
+  lines.push("");
 }
 
 console.log(`

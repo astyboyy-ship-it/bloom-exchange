@@ -65,9 +65,14 @@ export type SettlementCertificate = {
   resources: { allocation: Allocation; proofs: ResourceProof[] } | null;
   ap2: { checkoutMandate: Credential; paymentMandate: Credential };
   settlement: { preferredRail: "stripe" | "x402"; binding: boolean; stripe: Record<string, unknown>; x402: Record<string, unknown> };
+  /** Crypto-agility: absent on certificates minted before it, which verify as Ed25519 alone. */
+  algs?: string[];
+  cosigner_keys?: string[];
+  checker?: { name: string; version: string; sha256: string };
   digest: string;
   signature: { alg: "EdDSA"; kid: string; value: string };
   seal: { alg: string; value: string };
+  cosignatures?: string[];
   [k: string]: unknown;
 };
 

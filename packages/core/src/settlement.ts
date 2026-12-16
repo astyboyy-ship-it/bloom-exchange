@@ -1,4 +1,5 @@
-import { canonicalize, certificateIdFrom, certificateIdInput, GENESIS } from "./canonical.ts";
+import { algFields, checkerOf, cosign, exchangeCosigner } from "./agility.ts";
+import { canonicalize, certificateIdFrom, certificateIdInput, GENESIS, signingInput } from "./canonical.ts";
 import { randomId, sealDigest, sha256Hex, signDigest, signString, webhookSignature, exchangeKeys } from "./crypto.ts";
 import { allocationViolations, resourceProofs } from "./resources.ts";
 import { commitment, initiatorFloor, type SealedVault } from "./vault.ts";
@@ -223,7 +224,9 @@ export function mintCertificate(input: MintInput): SettlementCertificate {
     binding,
   });
 
-  const body: Omit<SettlementCertificate, "digest" | "signature" | "seal"> = {
+  // Read the cosigner before anything is built: a configured post-quantum key this runtime cannot use throws here.
+  const cosigner = exchangeCosigner();
+  const body: Omit<SettlementCertificate, "digest" | "signature" | "seal" | "cosignatures"> = {
     certificateId,
     version: "bloom-xch/1.0",
     issuedAt,
@@ -244,9 +247,19 @@ export function mintCertificate(input: MintInput): SettlementCertificate {
     security: input.security,
     ap2: { checkoutMandate, paymentMandate },
     settlement: { preferredRail: input.preferredRail, binding, stripe, x402 },
+    // Crypto-agility (agility.ts): the algorithm list, any cosigner key and the checker that judged this clearing
+    // are in the body, so the digest and the Ed25519 signature cover them.
+    ...algFields(cosigner),
+    checker: checkerOf([verifySettlement, enforceInitiatorMandate, brokenRound]),
   };
   const digest = sha256Hex(canonicalize(body));
-  return { ...body, digest, signature: { alg: "EdDSA", kid: keys.jwk.kid, value: signDigest(digest) }, seal: { alg: "HMAC-SHA256", value: sealDigest(digest) } };
+  return {
+    ...body,
+    digest,
+    signature: { alg: "EdDSA", kid: keys.jwk.kid, value: signDigest(digest) },
+    seal: { alg: "HMAC-SHA256", value: sealDigest(digest) },
+    ...cosign(cosigner, signingInput(digest)),
+  };
 }
 
 /**
