@@ -8,6 +8,7 @@ it. The rule everywhere: models, agents and readers only propose; a fixed offlin
 |---|---|
 | `settlement-claim.ts` | A BLOOM-XCH settlement certificate becomes a signed `deal.within_mandates` claim. Checker `bloom.exchange.settlement` re-verifies the embedded certificate and checks the terms sit inside both sealed commitments. |
 | `terms.ts` | Claims as terms: `claimsGate()` for the enclave's `RunDeps.claimsGate`, and `dealMayClose()` for any other close decision. A mandate's `required_claims` are met only by claims that verify offline at close time. |
+| `clear.ts` | Instant clearing: sealed intents (the relay's own `bloom-mandate/1` commitments), the overlap check, the even-split pair rule, McAfee's trade-reduction double auction for a batch, and the Nash bargaining point for scored multi-issue terms. |
 | `certificate-sync.ts` | A synchronous node:crypto twin of the SDK's `verifyCertificate` (a kernel checker must be synchronous). A test pins it to the SDK verifier's results. |
 
 ## Settlement claims
@@ -53,3 +54,19 @@ await runEnclave(rec, { apex, claimsGate: claimsGate({ claims, checkers, context
 
 The E2 tests use small synthetic fixture checkers for `contract.notice_deadline` and `tests.pass`; the real
 checkers live in Bloom Ledger and Bloom Gate.
+
+## Instant clearing
+
+- `clearPair(buyer, seller, rule?)`: one step. Overlap by at least 2 atomic units clears at the even split, strictly
+  inside both limits. No overlap, or an overlap so thin that any price would equal someone's limit, falls back to the
+  negotiation room. The log line carries commitments, rule, outcome and price; never a limit.
+- Even split lets each party compute the other's limit from the price (other = 2 * price - own). The opt-in
+  `"random-in-overlap"` rule draws the price from both salts instead, so each party learns only a bound.
+- `clearBatch(buyers, sellers)`: McAfee (1992). Truthful in dominant strategies (a brute-force test checks it on small
+  markets), individually rational, no deficit; at most the least valuable trade is lost. Under trade reduction the
+  price equals the excluded marginal participants' limits: that disclosure is what makes the rule truthful.
+- `nashTerms(a, b)`: Nash (1950) bargaining point over weighted, linear, range-normalized scores, searched exactly.
+- v1 trust model: the clearer sees both openings, so it is a trusted party, as a clearinghouse is. Hardware
+  attestation, then a two-party secure comparison, can remove that later; nothing here claims it.
+
+Built and tested on synthetic seeded intents; not wired into the live relay.
