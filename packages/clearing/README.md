@@ -111,3 +111,17 @@ node, so it witnesses the client only. Values in currencies without a known USD 
 Honest limit: nothing here can tell a fresh key from a fresh company, so fake counterparties still add a step each.
 `trustedRelays` and `minValueUsd` raise their cost; weighting counterparties by their own reputation is next.
 Built and tested on synthetic receipts and locally minted certificates.
+
+## Market estimate
+
+`marketEstimate(prices, { vertical, currency, minDeals })` is the median cleared price for one vertical and currency.
+Its inputs are cleared prices only: `pricesFromClearing` reads instant-clearing log entries and batch fills (which
+carry no limits), and `pricesFromReceipts` reads relay receipts after the SDK's `verifyRelayReceipt` passes, once
+per receipt hash. No function here accepts a mandate opening, so a private limit cannot enter the estimate.
+
+- Below `minDeals` (default 3) there is no estimate, because a median of one or two deals is just those deals' prices.
+- Currencies are never mixed and no exchange rate is guessed.
+- A thin market's median still reveals something about recent deals; raise `minDeals` where that matters.
+
+Built and tested against fixtures, not verified against the live relay's receipt feed. Nothing in the Exchange
+reads it yet.
