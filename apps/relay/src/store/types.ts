@@ -1,4 +1,4 @@
-import type { Intent, Room, RoomEvent, RelayReceipt } from "@bloom-exchange/sdk";
+import type { Intent, PartySignature, Room, RoomEvent, RelayReceipt } from "@bloom-exchange/sdk";
 
 /** What the relay persists. Two implementations: Postgres (production) and memory (tests, local dev). */
 export type AgentRow = { pubkey: string; displayName: string | null; org: string | null; domain: string | null; domainVerified: boolean; createdAt: string; lastSeenAt: string };
@@ -6,7 +6,7 @@ export type ReceiptRow = {
   hash: string;
   roomId: string;
   receipt: RelayReceipt;
-  signatures: { buyer: string; seller: string };
+  signatures: { buyer: PartySignature; seller: PartySignature };
   buyer: string;
   seller: string;
   vertical: string;

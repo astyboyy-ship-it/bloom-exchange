@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ErrorCode, McpError, SubscribeRequestSchema, UnsubscribeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { AgentKey, BloomExchangeClient, cardKeys, DEFAULT_RELAY_URL, RelayError, RelayTransport, verifyAgentCard, verifyCertificate, type AgentCard, type ReceiptPayload, type SettlementCertificate } from "@bloom-exchange/sdk";
+import { AgentKey, BloomExchangeClient, cardKeys, cardPin, DEFAULT_RELAY_URL, RelayError, RelayTransport, verifyAgentCard, verifyCertificate, type AgentCard, type ReceiptPayload, type SettlementCertificate } from "@bloom-exchange/sdk";
 import { z } from "zod";
 
 /**
@@ -162,7 +162,13 @@ export function createBloomMcpServer(opts: BloomMcpOptions): McpServer {
         card = (await r.json()) as AgentCard;
       } else card = parseJson<AgentCard>(src, "agentCard");
       const cardCheck = await verifyAgentCard(card);
-      const result = await verifyCertificate(cert, cardKeys(card));
+      let pin: ReturnType<typeof cardPin>;
+      try {
+        pin = cardPin(card);
+      } catch (err) {
+        return { content: [text(`The Agent Card publishes a malformed post-quantum pin: ${err instanceof Error ? err.message : String(err)}`)], isError: true };
+      }
+      const result = await verifyCertificate(cert, cardKeys(card), { pin });
       const out = { valid: result.valid && cardCheck.valid, certificateId: cert.certificateId, issuer: cert.issuer?.name ?? null, checks: { ...result.checks, agentCard: cardCheck.valid }, reason: !cardCheck.valid ? "the Agent Card supplying the keys does not verify" : result.reason };
       return { content: [text(out)], structuredContent: out };
     },

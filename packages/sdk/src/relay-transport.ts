@@ -1,8 +1,9 @@
 import type { AgentKey } from "./agent-key.ts";
 import { authHeaders, signRequest, signedSocketUrl } from "./relay-auth.ts";
 import { canonicalize } from "./canonical.ts";
-import { receiptDraft, receiptFromTranscript, receiptHash, verifyRelayReceipt, type ReceiptPayload, type ReceiptVerification, type RelayReceipt, type Room, type RoomEvent } from "./relay-protocol.ts";
+import { receiptDraft, receiptFromTranscript, receiptHash, verifyRelayReceipt, type PartySignature, type ReceiptPayload, type ReceiptVerification, type RelayReceipt, type Room, type RoomEvent } from "./relay-protocol.ts";
 import type { MandateOpening } from "./mandate.ts";
+import type { Pin } from "./agility.ts";
 import { sseJson } from "./sse.ts";
 
 /**
@@ -60,8 +61,8 @@ export type RoomEventInput =
   | { type: "COUNTER"; terms: Record<string, unknown>; mandateCommitment?: string }
   | { type: "ACCEPT"; mandateCommitment?: string }
   | { type: "REJECT" }
-  | { type: "SIGN"; signature: string }
-  | { type: "CLEAR"; receipt: Record<string, unknown>; signatures: { buyer: string; seller: string } };
+  | { type: "SIGN"; signature: PartySignature }
+  | { type: "CLEAR"; receipt: Record<string, unknown>; signatures: { buyer: PartySignature; seller: PartySignature } };
 
 export type SubscribeMode = "auto" | "ws" | "sse" | "poll";
 export type Subscription = { close(): void; readonly mode: Exclude<SubscribeMode, "auto"> };
@@ -158,9 +159,9 @@ export class RelayTransport {
    * Fetches a cleared receipt (or takes one already in hand) and verifies it locally: canonical hash, both
    * signatures, the ledger inclusion proof, and any mandate openings given. The relay's answer is never trusted.
    */
-  async verifyReceipt(hashOrPayload: string | ReceiptPayload, openings: MandateOpening[] = []): Promise<ReceiptVerification & { payload: ReceiptPayload }> {
+  async verifyReceipt(hashOrPayload: string | ReceiptPayload, openings: MandateOpening[] = [], opts: { pins?: { buyer?: Pin | null; seller?: Pin | null } } = {}): Promise<ReceiptVerification & { payload: ReceiptPayload }> {
     const payload = typeof hashOrPayload === "string" ? await this.getReceipt(hashOrPayload) : hashOrPayload;
-    return { ...(await verifyRelayReceipt(payload, openings)), payload };
+    return { ...(await verifyRelayReceipt(payload, openings, opts)), payload };
   }
 
   /**

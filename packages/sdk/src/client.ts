@@ -1,5 +1,6 @@
 import { sseJson } from "./sse.ts";
-import { cardKeys, verifyAgentCard, verifyCertificate } from "./verify.ts";
+import { cardKeys, cardPin, verifyAgentCard, verifyCertificate } from "./verify.ts";
+import type { Pin } from "./agility.ts";
 import type { A2ATask, AgentCard, BuyerMandate, ExchangeStreamEvent, Item, Jwk, SettlementCertificate, TaskState, VerificationResult } from "./types.ts";
 
 export type ClientOptions = {
@@ -53,6 +54,7 @@ export class BloomExchangeClient {
   private readonly f: typeof fetch;
   private card: AgentCard | null = null;
   private keys: Jwk[] = [];
+  private pin: Pin | null = null;
 
   constructor(opts: ClientOptions) {
     this.opts = opts;
@@ -68,8 +70,15 @@ export class BloomExchangeClient {
     const card = (await res.json()) as AgentCard;
     const check = await verifyAgentCard(card);
     if (!check.valid) throw new BloomExchangeError("Agent card signature does not verify.", -32000);
+    let pin: Pin | null;
+    try {
+      pin = cardPin(card);
+    } catch (err) {
+      throw new BloomExchangeError(`Agent card publishes a malformed post-quantum pin: ${err instanceof Error ? err.message : String(err)}`, -32000);
+    }
     this.card = card;
     this.keys = cardKeys(card);
+    this.pin = pin;
     return card;
   }
 
@@ -232,9 +241,9 @@ export class BloomExchangeClient {
     return this.rpc<A2ATask>("CancelTask", { id });
   }
 
-  /** Verifies a certificate offline against the keys pinned from the Agent Card. */
+  /** Verifies a certificate offline against the keys (and any post-quantum pin) pinned from the Agent Card. */
   async verifyCertificate(cert: SettlementCertificate): Promise<VerificationResult> {
     await this.connect();
-    return verifyCertificate(cert, this.keys);
+    return verifyCertificate(cert, this.keys, { pin: this.pin });
   }
 }

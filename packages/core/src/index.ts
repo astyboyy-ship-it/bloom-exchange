@@ -15,6 +15,7 @@ export { enforceInitiatorMandate, verifySettlement, mintCertificate, SettlementR
 export { negotiate, chainRound, type NegotiationInput, type NegotiationResult, type NegotiationHooks } from "./negotiation.ts";
 export { allocate, resourceFloorUsd, resourceProofs } from "./resources.ts";
 export { exchangeKeys, sha256Hex, type PublicJwk } from "./crypto.ts";
+export { checkerOf, cosignerFromPem, exchangeCosigner, KNOWN_ALGS, newCosigner, PRIMARY_ALG, runtimeSupports, useCosigner, verifyCosignature, type Agility, type Checker, type Cosigner } from "./agility.ts";
 export { deriveExchangeKeys, type DerivedKeys } from "./key-derivation.ts";
 export { agentCard } from "./agent-card.ts";
 export { verifyAuditChain, nodeStatus, type NodeStatus } from "./node-status.ts";

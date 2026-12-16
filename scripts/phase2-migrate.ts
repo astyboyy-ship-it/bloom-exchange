@@ -2,6 +2,8 @@
 //   001_phase2_relay.sql        tables, indexes, append-only triggers; applied only to a database without them
 //   002_security_hardening.sql  RLS on every public table, no Data API access for anon/authenticated, fixed
 //                               search_path on the triggers; idempotent, so it is applied on every run
+//   003_receipt_signature_agility.sql  lets a party's receipt signature be a crypto-agile object as well as a bare
+//                               Ed25519 string; idempotent, so it is applied on every run
 // A database that already has all five relay tables skips 001 and still gets 002; one with only some of them stops.
 //
 //   SUPABASE_DB_URL=postgres://... DATABASE_SSL_CA_FILE=./prod-ca-2021.crt node scripts/phase2-migrate.ts
@@ -58,6 +60,9 @@ try {
   const grants = (await client.query("select count(*)::int as n from information_schema.role_table_grants where table_schema = 'public' and grantee in ('anon','authenticated')")).rows[0].n as number;
   if (noRls.length || grants) fail(`002_security_hardening.sql did not take effect: ${noRls.length} table(s) without RLS, ${grants} anon/authenticated grant(s).`);
   console.log("  ✓ applied 002_security_hardening.sql: RLS on every public table, no anon/authenticated access, trigger search_path fixed");
+
+  await client.query(readFileSync(join(dir, "003_receipt_signature_agility.sql"), "utf8"));
+  console.log("  ✓ applied 003_receipt_signature_agility.sql: receipt signatures may be crypto-agile objects as well as Ed25519 strings");
 } catch (err) {
   fail(`migration failed and was rolled back: ${err instanceof Error ? err.message : String(err)}`);
 } finally {

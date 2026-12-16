@@ -1,6 +1,7 @@
 import { canonicalize } from "./canonical.ts";
 import { sha256HexOf } from "./bytes.ts";
-import { AgentKey, PUBKEY, verifyEd25519 } from "./agent-key.ts";
+import { AgentKey, PUBKEY, SIGNATURE, verifyEd25519 } from "./agent-key.ts";
+import { agilityProblems, PRIMARY_ALG, type Pin } from "./agility.ts";
 import { commitmentOf, withinMandate, type MandateOpening } from "./mandate.ts";
 import { authString, EMPTY_BODY_SHA256 } from "./relay-auth.ts";
 import { verifyInclusion } from "./merkle.ts";
@@ -54,7 +55,7 @@ export type Room = {
   openedAt: string;
   expiresAt: string;
   accepted: { terms: Record<string, unknown>; priceAtomic: string; currency: string; at: string; eventHash: string } | null;
-  signatures: { buyer?: string; seller?: string };
+  signatures: { buyer?: PartySignature; seller?: PartySignature };
   receiptHash: string | null;
   transcriptHead: string;
   seq: number;
@@ -192,11 +193,69 @@ export const receiptSigningInput = (hash: string) => `BLOOM-RELAY-RECEIPT-v1\n${
 export const signReceipt = (key: AgentKey, hash: string): Promise<string> => key.sign(receiptSigningInput(hash));
 export const verifyReceiptSignature = (pubkey: string, hash: string, signature: string): Promise<boolean> => verifyEd25519(pubkey, signature, receiptSigningInput(hash));
 
+/**
+ * Crypto-agility for relay receipts (bloom-sig agility, version 1, per party). Each party's entry in `signatures`
+ * is either a bare Ed25519 signature over receiptSigningInput(hash) (a receipt signed before these fields; verified
+ * exactly as before), or an object:
+ *   signature       Ed25519 over receiptSigningInputV2(hash, { algs, cosigner_keys }), so the party's own key binds
+ *                   its algorithm list and post-quantum key and neither can be swapped or dropped by anyone else
+ *   algs            ["Ed25519"] or ["Ed25519", <post-quantum algorithm>]
+ *   cosigner_keys   the post-quantum key's SPKI DER, base64url (when algs has a second entry)
+ *   cosignatures    that key's signature over the same v2 string (when algs has a second entry)
+ * The buyer and the seller choose independently. An unknown algorithm, a stripped cosignature and, for a party
+ * whose post-quantum key the verifier has pinned, an entry without it are refused.
+ */
+export type AgileReceiptSignature = { signature: string; algs: string[]; cosigner_keys?: string[]; cosignatures?: string[] };
+export type PartySignature = string | AgileReceiptSignature;
+/** A post-quantum signer for a party's receipt signature (core's Cosigner fits). */
+export type ReceiptCosigner = { readonly alg: string; readonly publicKey: string; sign(message: string): string | Promise<string> };
+
+export const receiptSigningInputV2 = (hash: string, agility: { algs: string[]; cosigner_keys?: string[] }) =>
+  `BLOOM-RELAY-RECEIPT-v2\n${hash}\n${canonicalize(agility.cosigner_keys ? { algs: agility.algs, cosigner_keys: agility.cosigner_keys } : { algs: agility.algs })}`;
+
+/**
+ * Signs a receipt hash with the party's Ed25519 key and, given a cosigner, its post-quantum key too. With `pin`
+ * (this party's own published pin), refuses to sign without the matching cosigner, so a pinned party never emits
+ * a signature its counterparties would refuse as a downgrade.
+ */
+export async function signReceiptAgile(key: AgentKey, hash: string, opts: { cosigner?: ReceiptCosigner | null; pin?: Pin | null } = {}): Promise<AgileReceiptSignature> {
+  const c = opts.cosigner ?? null;
+  if (opts.pin && (!c || c.alg !== opts.pin.alg || c.publicKey !== opts.pin.publicKey)) throw new Error(`this party's ${opts.pin.alg} key is pinned; refusing to sign without that key`);
+  const agility = c ? { algs: [PRIMARY_ALG, c.alg], cosigner_keys: [c.publicKey] } : { algs: [PRIMARY_ALG] };
+  const message = receiptSigningInputV2(hash, agility);
+  return { signature: await key.sign(message), ...agility, ...(c && { cosignatures: [await c.sign(message)] }) };
+}
+
+const ENTRY_FIELDS = ["algs", "cosigner_keys", "cosignatures", "signature"];
+
+/** Problems with one party's signature entry over `hash` (empty when it verifies). `pin`: that party's pinned key. */
+export async function partySignatureProblems(pubkey: string, hash: string, entry: unknown, pin?: Pin | null): Promise<string[]> {
+  if (typeof entry === "string") {
+    if (!SIGNATURE.test(entry) || !(await verifyReceiptSignature(pubkey, hash, entry))) return ["the Ed25519 signature does not verify"];
+    return pin ? [`this party's ${pin.alg} key is pinned, but the signature carries no ${pin.alg} signature: refused as a downgrade`] : [];
+  }
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return ["missing"];
+  const e = entry as Record<string, unknown>;
+  const unknown = Object.keys(e).filter((k) => !ENTRY_FIELDS.includes(k));
+  if (unknown.length) return [`unknown field ${unknown.map((k) => `"${k}"`).join(", ")}: refused`];
+  if (!Array.isArray(e.algs)) return ["an object signature must list its algs"];
+  if (typeof e.signature !== "string" || !SIGNATURE.test(e.signature)) return ["signature: expected an Ed25519 signature, base64url"];
+  if (e.cosigner_keys !== undefined && !(Array.isArray(e.cosigner_keys) && e.cosigner_keys.every((k) => typeof k === "string"))) return ["cosigner_keys: expected a list of base64url keys"];
+  if (!e.algs.every((a) => typeof a === "string")) return ["algs: expected algorithm names"];
+  const message = receiptSigningInputV2(hash, { algs: e.algs as string[], ...(e.cosigner_keys !== undefined && { cosigner_keys: e.cosigner_keys as string[] }) });
+  if (!(await verifyEd25519(pubkey, e.signature, message))) return ["the Ed25519 signature does not verify over this receipt and its algorithm list"];
+  return agilityProblems(e, message, pin);
+}
+
+/** The algorithms a party's entry signed with: ["Ed25519"] for a bare signature. */
+export const partyAlgs = (entry: unknown): string[] =>
+  entry && typeof entry === "object" && Array.isArray((entry as { algs?: unknown }).algs) ? ((entry as { algs: unknown[] }).algs.filter((a) => typeof a === "string") as string[]) : [PRIMARY_ALG];
+
 /** What GET /v1/receipts/:hash returns: everything needed to verify the receipt offline. */
 export type ReceiptPayload = {
   hash: string;
   receipt: RelayReceipt;
-  signatures: { buyer: string; seller: string };
+  signatures: { buyer: PartySignature; seller: PartySignature };
   clearedAt: string;
   revoked: boolean;
   ledger: { leafIndex: number; treeSize: number; root: string; proof: string[] };
@@ -216,6 +275,8 @@ export type ReceiptVerification = {
     ledgerInclusion: ReceiptCheck | "unavailable";
   };
   revoked: boolean;
+  /** The algorithms each party signed with: ["Ed25519"], or ["Ed25519", <post-quantum algorithm>]. */
+  algorithms: { buyer: string[]; seller: string[] };
   problems: string[];
 };
 
@@ -225,18 +286,24 @@ export type ReceiptVerification = {
  * cleared price sits inside it.
  */
 export async function verifyRelayReceipt(
-  input: { receipt: RelayReceipt; signatures: { buyer?: string; seller?: string }; hash?: string; ledger?: ReceiptPayload["ledger"] | null; revoked?: boolean },
+  input: { receipt: RelayReceipt; signatures: { buyer?: PartySignature; seller?: PartySignature }; hash?: string; ledger?: ReceiptPayload["ledger"] | null; revoked?: boolean },
   openings: MandateOpening[] = [],
+  opts: { pins?: { buyer?: Pin | null; seller?: Pin | null } } = {},
 ): Promise<ReceiptVerification> {
   const problems: string[] = [];
   const r = input.receipt;
   const hash = await receiptHash(r).catch(() => "");
   const canonicalHash: ReceiptCheck = hash && (!input.hash || input.hash === hash) && r?.version === RECEIPT_VERSION ? "pass" : "fail";
   if (canonicalHash === "fail") problems.push(r?.version !== RECEIPT_VERSION ? "unknown receipt version" : "the receipt does not hash to the stated hash");
-  const buyerSignature: ReceiptCheck = hash && input.signatures?.buyer && (await verifyReceiptSignature(r.buyer?.pubkey, hash, input.signatures.buyer)) ? "pass" : "fail";
-  const sellerSignature: ReceiptCheck = hash && input.signatures?.seller && (await verifyReceiptSignature(r.seller?.pubkey, hash, input.signatures.seller)) ? "pass" : "fail";
-  if (buyerSignature === "fail") problems.push("the buyer's signature does not verify");
-  if (sellerSignature === "fail") problems.push("the seller's signature does not verify");
+  const party = async (role: "buyer" | "seller"): Promise<ReceiptCheck> => {
+    const entry = input.signatures?.[role];
+    const found = !hash || !entry ? ["missing"] : await partySignatureProblems(r[role]?.pubkey, hash, entry, opts.pins?.[role]);
+    if (!found.length) return "pass";
+    problems.push(found.length === 1 && (found[0] === "missing" || found[0] === "the Ed25519 signature does not verify") ? `the ${role}'s signature does not verify` : `the ${role}'s signature: ${found.join("; ")}`);
+    return "fail";
+  };
+  const buyerSignature = await party("buyer");
+  const sellerSignature = await party("seller");
 
   let mandateBounds: ReceiptVerification["checks"]["mandateBounds"] = "sealed";
   for (const o of openings) {
@@ -259,5 +326,5 @@ export async function verifyRelayReceipt(
   if (revoked) problems.push("the relay marks this receipt revoked");
   const checks = { canonicalHash, buyerSignature, sellerSignature, mandateBounds, ledgerInclusion };
   const valid = canonicalHash === "pass" && buyerSignature === "pass" && sellerSignature === "pass" && mandateBounds !== "fail" && ledgerInclusion !== "fail" && !revoked;
-  return { valid, checks, revoked, problems };
+  return { valid, checks, revoked, algorithms: { buyer: partyAlgs(input.signatures?.buyer), seller: partyAlgs(input.signatures?.seller) }, problems };
 }

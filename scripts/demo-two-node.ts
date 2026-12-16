@@ -12,7 +12,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { BloomExchangeClient, cardKeys, verifyAgentCard, verifyCertificate } from "../packages/sdk/src/index.ts";
+import { BloomExchangeClient, cardKeys, cardPin, verifyAgentCard, verifyCertificate } from "../packages/sdk/src/index.ts";
 import type { AgentCard, SettlementCertificate } from "../packages/sdk/src/types.ts";
 
 const { values } = parseArgs({ options: { alpha: { type: "string" }, beta: { type: "string" }, spawn: { type: "boolean", default: false } } });
@@ -77,7 +77,7 @@ async function main() {
       continue;
     }
     const cert = certificate as SettlementCertificate;
-    const byIssuer = await verifyCertificate(cert, cardKeys(cards[seller]));
+    const byIssuer = await verifyCertificate(cert, cardKeys(cards[seller]), { pin: cardPin(cards[seller]) });
     const byOther = await verifyCertificate(cert, cardKeys(cards[buyer]));
     console.log(`    settled ${cert.certificateId} at $${cert.terms.priceUsd.toLocaleString("en-US")} · net ${cert.terms.netDays} · ${cert.terms.slaTier} · ${cert.rounds.count} rounds`);
     console.log(`    receipt: issued by ${cert.issuer.name} (${cert.signature.kid}) · counterparty ${cert.parties.counterparty.agent}`);

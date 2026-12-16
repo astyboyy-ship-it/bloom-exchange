@@ -1,4 +1,4 @@
-import { canonicalize, offerPrice, receiptDraft, receiptHash, SIGNATURE, TERMINAL, verifyReceiptSignature, type Room, type RoomEventType } from "@bloom-exchange/sdk";
+import { canonicalize, offerPrice, partySignatureProblems, receiptDraft, receiptHash, TERMINAL, type PartySignature, type Room, type RoomEventType } from "@bloom-exchange/sdk";
 import { validateTermsFor, type Vertical } from "@bloom-exchange/schemas";
 
 /**
@@ -28,7 +28,7 @@ const deny = (status: number, code: string, message: string): never => {
 };
 
 export type Move = { type: Exclude<RoomEventType, "PROPOSE" | "EXPIRE">; body: Record<string, unknown> };
-export type Applied = { room: Room; receipt?: { hash: string; body: ReturnType<typeof receiptDraft>; signatures: { buyer: string; seller: string } } };
+export type Applied = { room: Room; receipt?: { hash: string; body: ReturnType<typeof receiptDraft>; signatures: { buyer: PartySignature; seller: PartySignature } } };
 
 export const roleOf = (room: Room, pubkey: string): "buyer" | "seller" | null => (room.buyer.pubkey === pubkey ? "buyer" : room.seller.pubkey === pubkey ? "seller" : null);
 
@@ -105,10 +105,12 @@ export async function applyMove(room: Room, move: Move, actor: string, at: strin
     case "SIGN": {
       if (room.status !== "ACCEPTED") deny(409, "bad_transition", "Signatures are exchanged only once a room is ACCEPTED.");
       const sig = move.body.signature;
-      if (typeof sig !== "string" || !SIGNATURE.test(sig)) deny(400, "bad_signature", "signature must be an Ed25519 signature, base64url.");
+      if (typeof sig !== "string" && (!sig || typeof sig !== "object" || Array.isArray(sig))) deny(400, "bad_signature", "signature must be an Ed25519 signature, base64url, or { signature, algs, cosigner_keys?, cosignatures? }.");
       const hash = await receiptHash(receiptDraft(room));
-      if (!(await verifyReceiptSignature(actor, hash, sig as string))) deny(422, "bad_signature", "The signature does not verify over this room's receipt.");
-      return { room: { ...room, signatures: { ...room.signatures, [r]: sig as string } } };
+      // An unknown algorithm, a stripped cosignature, or a post-quantum one this runtime cannot check is refused.
+      const problems = await partySignatureProblems(actor, hash, sig);
+      if (problems.length) deny(422, "bad_signature", `The signature does not verify over this room's receipt: ${problems.join("; ")}.`);
+      return { room: { ...room, signatures: { ...room.signatures, [r]: sig as PartySignature } } };
     }
     case "CLEAR": {
       if (room.status !== "ACCEPTED") deny(409, "bad_transition", `Cannot CLEAR a room that is ${room.status}.`);
@@ -116,10 +118,10 @@ export async function applyMove(room: Room, move: Move, actor: string, at: strin
       if (canonicalize(move.body.receipt) !== canonicalize(draft)) deny(422, "receipt_mismatch", "The receipt is not this room's canonical receipt.");
       const sigs = move.body.signatures as { buyer?: unknown; seller?: unknown } | undefined;
       const hash = await receiptHash(draft);
-      const buyerOk = typeof sigs?.buyer === "string" && (await verifyReceiptSignature(room.buyer.pubkey, hash, sigs.buyer));
-      const sellerOk = typeof sigs?.seller === "string" && (await verifyReceiptSignature(room.seller.pubkey, hash, sigs.seller));
+      const buyerOk = sigs?.buyer !== undefined && (await partySignatureProblems(room.buyer.pubkey, hash, sigs.buyer)).length === 0;
+      const sellerOk = sigs?.seller !== undefined && (await partySignatureProblems(room.seller.pubkey, hash, sigs.seller)).length === 0;
       if (!buyerOk || !sellerOk) deny(422, "bad_signature", `The ${!buyerOk ? "buyer's" : "seller's"} receipt signature does not verify.`);
-      const signatures = { buyer: sigs!.buyer as string, seller: sigs!.seller as string };
+      const signatures = { buyer: sigs!.buyer as PartySignature, seller: sigs!.seller as PartySignature };
       return { room: { ...room, status: "CLEARED", receiptHash: hash, signatures }, receipt: { hash, body: draft, signatures } };
     }
   }

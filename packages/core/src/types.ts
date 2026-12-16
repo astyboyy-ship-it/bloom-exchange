@@ -184,9 +184,14 @@ export type SettlementCertificate = {
   security: { trustScore: number; verdict: FirewallVerdict; threatsNeutralized: number };
   ap2: { checkoutMandate: VerifiableCredential; paymentMandate: VerifiableCredential };
   settlement: { preferredRail: PaymentRail; binding: boolean; stripe: StripeSettlement; x402: X402Requirements };
+  /** Crypto-agility (agility.ts). Absent on certificates minted before it, which verify as Ed25519 alone. */
+  algs?: string[];
+  cosigner_keys?: string[];
+  checker?: { name: string; version: string; sha256: string };
   digest: string;
   signature: { alg: "EdDSA"; kid: string; value: string };
   seal: { alg: "HMAC-SHA256"; value: string };
+  cosignatures?: string[];
 };
 
 export type VerifiableCredential = {
