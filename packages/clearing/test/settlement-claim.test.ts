@@ -66,8 +66,10 @@ describe("E1: a settlement certificate as a bloom-claim/1 claim", () => {
     //    holds at certificate_valid, and the claim's ADMITTED verdict is REJECTED as a mismatch.
     const tamperedCert = structuredClone(cert);
     tamperedCert.terms.priceUsd = 1;
-    const { hash: _h, signature: _s, ...body } = claim;
-    const resealed = signClaim({ ...body, inputs: { certificate: tamperedCert } } as never, signer);
+    const body: Record<string, unknown> = { ...claim, inputs: { certificate: tamperedCert } };
+    delete body.hash;
+    delete body.signature;
+    const resealed = signClaim(body as never, signer);
     const r = verifyClaim(resealed, { checkers, context: { exchangeKeys: keys() } });
     expect(r.status).toBe("REJECTED");
     expect(r.problems.join(" ")).toMatch(/re-run verdict HELD:certificate_valid/);

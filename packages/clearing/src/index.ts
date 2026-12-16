@@ -4,3 +4,5 @@ export * from "./settlement-claim.ts";
 export { verifyCertificateSync, agilityProblemsSync } from "./certificate-sync.ts";
 export * from "./terms.ts";
 export * from "./clear.ts";
+export * from "./models/registry.ts";
+export * from "./release-gate.ts";

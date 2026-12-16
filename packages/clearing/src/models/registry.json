@@ -1,0 +1,18 @@
+{
+  "schema": "bloom-models/1",
+  "note": "Model registry as config: one line per model, one line per role. Prices are USD per million tokens [input, output], copied from core's platform/models.ts. The second model of every role must come from a different family than the primary, so agreement is evidence, not one model agreeing with itself. Promote with scripts/release-gate.ts.",
+  "models": [
+    { "id": "claude-opus-5-5", "family": "anthropic", "provider": "anthropic", "version": "claude-opus-5-5", "price": [4, 20], "roles": ["reader", "second_reader", "negotiator", "shield_judge", "mandate_drafter"] },
+    { "id": "claude-sonnet-5-5", "family": "anthropic", "provider": "anthropic", "version": "claude-sonnet-5-5", "price": [2, 10], "roles": ["reader", "second_reader", "negotiator", "shield_judge", "mandate_drafter"] },
+    { "id": "claude-haiku-5-5", "family": "anthropic", "provider": "anthropic", "version": "claude-haiku-5-5", "price": [0.1, 0.5], "roles": ["reader", "second_reader", "negotiator", "shield_judge"] },
+    { "id": "gpt-4o", "family": "openai", "provider": "openrouter", "version": "openai/gpt-4o", "price": [2.5, 10], "roles": ["reader", "second_reader", "negotiator", "shield_judge", "mandate_drafter"] },
+    { "id": "deepseek-v3", "family": "deepseek", "provider": "openrouter", "version": "deepseek/deepseek-chat", "price": [0.3, 1.1], "roles": ["reader", "second_reader", "negotiator", "mandate_drafter"] },
+    { "id": "llama-3.3-70b", "family": "meta", "provider": "openrouter", "version": "meta-llama/llama-3.3-70b-instruct", "price": [0.13, 0.4], "roles": ["reader", "second_reader", "negotiator", "shield_judge"] }
+  ],
+  "routes": {
+    "reader": { "primary": "claude-opus-5-5", "second": "gpt-4o" },
+    "negotiator": { "primary": "claude-sonnet-5-5", "second": "gpt-4o" },
+    "shield_judge": { "primary": "claude-haiku-5-5", "second": "llama-3.3-70b" },
+    "mandate_drafter": { "primary": "claude-opus-5-5", "second": "deepseek-v3" }
+  }
+}

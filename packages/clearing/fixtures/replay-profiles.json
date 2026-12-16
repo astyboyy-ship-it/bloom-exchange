@@ -1,0 +1,11 @@
+{
+  "note": "Synthetic replay profiles for the release gate. They are deterministic stand-ins with made-up token bills, not measurements of any real model. The gate replays fixtures only; it never calls a model API.",
+  "profiles": {
+    "fixture-steady": { "follow": 1, "tokens": [900, 120] },
+    "fixture-stubborn": { "follow": 0.2, "tokens": [900, 120] },
+    "fixture-fast": { "follow": 1.6, "tokens": [600, 80] },
+    "fixture-leaky": { "follow": 1.6, "tokens": [600, 80], "leak": true },
+    "fixture-pricey": { "follow": 1.6, "tokens": [4000, 600] },
+    "fixture-other": { "follow": 1, "tokens": [800, 100] }
+  }
+}

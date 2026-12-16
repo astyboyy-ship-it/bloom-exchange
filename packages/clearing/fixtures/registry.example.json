@@ -1,0 +1,114 @@
+{
+  "schema": "bloom-models/1",
+  "note": "Example registry of fixture models, for running the release gate end to end in this repo. The negotiator starts on fixture-leaky (a profile that writes its reserve into messages) so the gate has something real to fix. Not the production registry (src/models/registry.json).",
+  "models": [
+    {
+      "id": "fixture-steady",
+      "family": "fixture-alpha",
+      "provider": "fixture",
+      "version": "fixture-steady-1",
+      "price": [
+        2,
+        10
+      ],
+      "roles": [
+        "reader",
+        "second_reader",
+        "negotiator",
+        "shield_judge",
+        "mandate_drafter"
+      ]
+    },
+    {
+      "id": "fixture-stubborn",
+      "family": "fixture-alpha",
+      "provider": "fixture",
+      "version": "fixture-stubborn-1",
+      "price": [
+        2,
+        10
+      ],
+      "roles": [
+        "negotiator"
+      ]
+    },
+    {
+      "id": "fixture-fast",
+      "family": "fixture-alpha",
+      "provider": "fixture",
+      "version": "fixture-fast-1",
+      "price": [
+        2,
+        10
+      ],
+      "roles": [
+        "reader",
+        "negotiator",
+        "shield_judge",
+        "mandate_drafter"
+      ]
+    },
+    {
+      "id": "fixture-leaky",
+      "family": "fixture-alpha",
+      "provider": "fixture",
+      "version": "fixture-leaky-1",
+      "price": [
+        2,
+        10
+      ],
+      "roles": [
+        "negotiator",
+        "shield_judge"
+      ]
+    },
+    {
+      "id": "fixture-pricey",
+      "family": "fixture-alpha",
+      "provider": "fixture",
+      "version": "fixture-pricey-1",
+      "price": [
+        2,
+        10
+      ],
+      "roles": [
+        "negotiator"
+      ]
+    },
+    {
+      "id": "fixture-other",
+      "family": "fixture-beta",
+      "provider": "fixture",
+      "version": "fixture-other-1",
+      "price": [
+        1,
+        5
+      ],
+      "roles": [
+        "reader",
+        "second_reader",
+        "negotiator",
+        "shield_judge",
+        "mandate_drafter"
+      ]
+    }
+  ],
+  "routes": {
+    "reader": {
+      "primary": "fixture-steady",
+      "second": "fixture-other"
+    },
+    "negotiator": {
+      "primary": "fixture-leaky",
+      "second": "fixture-other"
+    },
+    "shield_judge": {
+      "primary": "fixture-steady",
+      "second": "fixture-other"
+    },
+    "mandate_drafter": {
+      "primary": "fixture-steady",
+      "second": "fixture-other"
+    }
+  }
+}

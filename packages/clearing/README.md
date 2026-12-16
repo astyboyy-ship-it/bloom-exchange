@@ -9,6 +9,8 @@ it. The rule everywhere: models, agents and readers only propose; a fixed offlin
 | `settlement-claim.ts` | A BLOOM-XCH settlement certificate becomes a signed `deal.within_mandates` claim. Checker `bloom.exchange.settlement` re-verifies the embedded certificate and checks the terms sit inside both sealed commitments. |
 | `terms.ts` | Claims as terms: `claimsGate()` for the enclave's `RunDeps.claimsGate`, and `dealMayClose()` for any other close decision. A mandate's `required_claims` are met only by claims that verify offline at close time. |
 | `clear.ts` | Instant clearing: sealed intents (the relay's own `bloom-mandate/1` commitments), the overlap check, the even-split pair rule, McAfee's trade-reduction double auction for a batch, and the Nash bargaining point for scored multi-issue terms. |
+| `models/registry.json`, `models/registry.ts` | The model registry as config (id, family, provider, version, price, roles) and the per-role router: role -> { primary, second }, second always from another family (enforced in code). `readersFor()` writes model id@version into a claim's readers. |
+| `release-gate.ts`, `scripts/release-gate.ts` | The replay release gate: promote a candidate for a role only if verified answers rise at the same or lower verified error and cost. |
 | `certificate-sync.ts` | A synchronous node:crypto twin of the SDK's `verifyCertificate` (a kernel checker must be synchronous). A test pins it to the SDK verifier's results. |
 
 ## Settlement claims
@@ -70,3 +72,29 @@ checkers live in Bloom Ledger and Bloom Gate.
   attestation, then a two-party secure comparison, can remove that later; nothing here claims it.
 
 Built and tested on synthetic seeded intents; not wired into the live relay.
+
+## Model registry and release gate
+
+```
+npm run release:gate -- --role negotiator --candidate fixture-fast \
+  --registry packages/clearing/fixtures/registry.example.json --limit 40 [--apply] [--json]
+```
+
+- Suites in this repo: the 300 seeded randomized enclaves (core's settlement-safety generator) and the Shield attack
+  corpus (core's INJECTION fixture, kept equal by a test), both for the negotiator role. A case is a verified answer
+  only when its certificate becomes a `deal.within_mandates` claim the E1 checker ADMITS with both mandate openings;
+  an error is a certificate the checker will not admit, or a private figure (floor, cost basis, effective floor,
+  auto-settle ceiling, reserve) in any provider message, found independently of the room's own scrubber.
+- External, listed and skipped: CUAD dev (17 contracts, reader role, Asty's laptop) and Boundary's scenarios
+  (mandate drafter, bloom-boundary). The reader, Shield judge and mandate drafter roles have no in-repo suite, so
+  the gate keeps their primary.
+- Refused outright: any suite whose id or path names a blind or held-out set.
+- Providers are fixtures only (`fixtures/replay-profiles.json`, synthetic, not measurements). No model API is
+  called; live replays cost real tokens and are not wired here.
+- What the in-repo suites show: on the negotiator role, verified answers do not move with the model (Sovereign's
+  clamps and the deterministic acceptance rule decide what settles), so promotion there turns on errors and cost.
+  Coverage gains from a better model show up on reader suites, which live outside this repo.
+- The registry is not read by the running Exchange yet (`live-model.ts` keeps its env-based choice): adding it
+  changes no default behaviour.
+
+Built and tested against fixtures, not verified against live models.
