@@ -11,6 +11,7 @@ it. The rule everywhere: models, agents and readers only propose; a fixed offlin
 | `clear.ts` | Instant clearing: sealed intents (the relay's own `bloom-mandate/1` commitments), the overlap check, the even-split pair rule, McAfee's trade-reduction double auction for a batch, and the Nash bargaining point for scored multi-issue terms. |
 | `models/registry.json`, `models/registry.ts` | The model registry as config (id, family, provider, version, price, roles) and the per-role router: role -> { primary, second }, second always from another family (enforced in code). `readersFor()` writes model id@version into a claim's readers. |
 | `release-gate.ts`, `scripts/release-gate.ts` | The replay release gate: promote a candidate for a role only if verified answers rise at the same or lower verified error and cost. |
+| `reputation.ts` | Reputation from signed relay receipts and settlement claims: distinct counterparties and witnessed settled value, ignoring self-dealing, self-issued, duplicate and unverifiable evidence. |
 | `certificate-sync.ts` | A synchronous node:crypto twin of the SDK's `verifyCertificate` (a kernel checker must be synchronous). A test pins it to the SDK verifier's results. |
 
 ## Settlement claims
@@ -98,3 +99,15 @@ npm run release:gate -- --role negotiator --candidate fixture-fast \
   changes no default behaviour.
 
 Built and tested against fixtures, not verified against live models.
+
+## Reputation
+
+`reputation({ receipts, claims }, opts)` scores each identity as the sum over distinct counterparties of
+1 + log10(1 + witnessed settled USD with that counterparty). A fact counts only if it verifies (the SDK's
+`verifyRelayReceipt`; `verifyClaim` for settlement claims), its other party is someone else, someone other than the
+scored party signed it, and it was not already counted. A settlement certificate is signed by the provider's own
+node, so it witnesses the client only. Values in currencies without a known USD value add a counterparty, not value.
+
+Honest limit: nothing here can tell a fresh key from a fresh company, so fake counterparties still add a step each.
+`trustedRelays` and `minValueUsd` raise their cost; weighting counterparties by their own reputation is next.
+Built and tested on synthetic receipts and locally minted certificates.

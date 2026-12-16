@@ -6,3 +6,4 @@ export * from "./terms.ts";
 export * from "./clear.ts";
 export * from "./models/registry.ts";
 export * from "./release-gate.ts";
+export * from "./reputation.ts";
