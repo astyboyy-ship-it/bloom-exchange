@@ -1,0 +1,18 @@
+{
+  "name": "@bloom-exchange/claim",
+  "version": "1.0.0",
+  "description": "bloom-claim/1: one signed claim format and one offline, model-free verifier kernel shared by every Bloom product.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "import": "./src/index.js" },
+    "./kernel": { "types": "./src/bloom-claim.d.ts", "import": "./src/bloom-claim.js" },
+    "./contract": { "import": "./src/contract-checks.js" },
+    "./package.json": "./package.json"
+  },
+  "bin": { "bloom-verify": "./bin/bloom-verify.js" },
+  "files": ["src", "bin", "schema", "vectors", "README.md"],
+  "engines": { "node": ">=20" }
+}
